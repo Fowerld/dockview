@@ -661,7 +661,7 @@ export class Gridview implements IDisposable {
         return result;
     }
 
-    private get root(): BranchNode {
+    get root(): BranchNode {
         return this._root!;
     }
 
@@ -1105,7 +1105,7 @@ export class Gridview implements IDisposable {
         this.root.layout(size, orthogonalSize);
     }
 
-    private getNode(
+    getNode(
         location: number[],
         node: Node = this.root,
         path: BranchNode[] = []

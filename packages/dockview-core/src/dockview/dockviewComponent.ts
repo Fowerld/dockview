@@ -5,6 +5,7 @@ import {
     ISerializedLeafNode,
     orthogonal,
 } from '../gridview/gridview';
+import { BranchNode } from '../gridview/branchNode';
 import {
     directionToPosition,
     Droptarget,
@@ -270,6 +271,8 @@ export interface IDockviewComponent extends IBaseGrid<DockviewGroupPanel> {
         }
     ): Promise<boolean>;
     fromJSON(data: any, options?: { reuseExistingPanels: boolean }): void;
+    setGroupSizeMode(groupId: string, mode: 'fixed' | 'auto'): void;
+    getGroupSizeMode(groupId: string): 'fixed' | 'auto';
 }
 
 export class DockviewComponent
@@ -347,6 +350,10 @@ export class DockviewComponent
         new Emitter<DockviewMaximizedGroupChanged>();
     readonly onDidMaximizedGroupChange = this._onDidMaximizedGroupChange.event;
 
+    private readonly _pendingInitialSizes = new Map<string, { width?: number; height?: number }>();
+    private readonly _groupInitialSizes = new Map<string, { width?: number; height?: number }>();
+    private readonly _panelInitialSizes = new Map<string, { width?: number; height?: number }>();
+    private readonly _autoSizeGroups = new Set<string>();
     private readonly _floatingGroups: DockviewFloatingGroupPanel[] = [];
     private readonly _popoutGroups: {
         window: PopoutWindow;
@@ -529,6 +536,12 @@ export class DockviewComponent
                  * Debounced to avoid multiple calls when moving groups with multiple panels.
                  */
                 this.debouncedUpdateAllPositions();
+            }),
+            this._onDidMovePanel.event(() => {
+                this._restoreGroupSizes();
+            }),
+            this._onDidDrop.event(() => {
+                this._restoreGroupSizes();
             }),
             this._onDidAddGroup,
             this._onDidRemoveGroup,
@@ -1333,6 +1346,19 @@ export class DockviewComponent
     ): void {
         super.layout(width, height, forceResize);
 
+        if (this._pendingInitialSizes.size > 0 && width > 0) {
+            for (const [groupId, sizes] of this._pendingInitialSizes) {
+                const groupEntry = this._groups.get(groupId);
+                if (groupEntry) {
+                    groupEntry.value.api.setSize({
+                        width: sizes.width,
+                        height: sizes.height,
+                    });
+                }
+            }
+            this._pendingInitialSizes.clear();
+        }
+
         if (this._floatingGroups) {
             for (const floating of this._floatingGroups) {
                 // ensure floting groups stay within visible boundaries
@@ -1457,6 +1483,16 @@ export class DockviewComponent
 
         if (popoutGroups.length > 0) {
             result.popoutGroups = popoutGroups;
+        }
+
+        if (this._panelInitialSizes.size > 0) {
+            (result as any).panelInitialSizes = Object.fromEntries(this._panelInitialSizes);
+        }
+        if (this._groupInitialSizes.size > 0) {
+            (result as any).groupInitialSizes = Object.fromEntries(this._groupInitialSizes);
+        }
+        if (this._autoSizeGroups.size > 0) {
+            (result as any).autoSizeGroups = [...this._autoSizeGroups];
         }
 
         return result;
@@ -1620,6 +1656,23 @@ export class DockviewComponent
                 },
             });
 
+            // Restore sizeMode state from serialized data
+            if ((data as any).panelInitialSizes) {
+                for (const [id, sizes] of Object.entries((data as any).panelInitialSizes)) {
+                    this._panelInitialSizes.set(id, sizes as { width?: number; height?: number });
+                }
+            }
+            if ((data as any).groupInitialSizes) {
+                for (const [id, sizes] of Object.entries((data as any).groupInitialSizes)) {
+                    this._groupInitialSizes.set(id, sizes as { width?: number; height?: number });
+                }
+            }
+            if ((data as any).autoSizeGroups) {
+                for (const id of (data as any).autoSizeGroups) {
+                    this._autoSizeGroups.add(id as string);
+                }
+            }
+
             this.layout(width, height, true);
 
             const serializedFloatingGroups = data.floatingGroups ?? [];
@@ -1752,6 +1805,9 @@ export class DockviewComponent
         }
 
         this.gridview.clear();
+        this._groupInitialSizes.clear();
+        this._panelInitialSizes.clear();
+        this._autoSizeGroups.clear();
     }
 
     closeAllGroups(): void {
@@ -1783,6 +1839,10 @@ export class DockviewComponent
             width: options.initialWidth,
             height: options.initialHeight,
         };
+
+        if (options.initialWidth !== undefined || options.initialHeight !== undefined) {
+            this._panelInitialSizes.set(options.id, { width: options.initialWidth, height: options.initialHeight });
+        }
 
         let index: number | undefined;
 
@@ -1883,10 +1943,9 @@ export class DockviewComponent
                     index,
                 });
 
-                referenceGroup.api.setSize({
-                    width: initial?.width,
-                    height: initial?.height,
-                });
+                // Do NOT apply initialWidth/Height when adding as a tab (center).
+                // Panel initial sizes are stored in _panelInitialSizes for
+                // later use when the panel is moved to its own group via DnD.
 
                 if (!options.inactive) {
                     this.doSetGroupAndPanelActive(referenceGroup);
@@ -1983,6 +2042,8 @@ export class DockviewComponent
             skipSetActiveGroup: options.skipSetActiveGroup,
         });
 
+        this._panelInitialSizes.delete(panel.id);
+
         if (!options.skipDispose) {
             panel.group.model.renderContainer.detatch(panel);
             panel.dispose();
@@ -2068,6 +2129,16 @@ export class DockviewComponent
                     directionToPosition(<Direction>options.direction),
                     options
                 );
+                if (options.initialWidth !== undefined || options.initialHeight !== undefined) {
+                    this._pendingInitialSizes.set(group.id, {
+                        width: options.initialWidth,
+                        height: options.initialHeight,
+                    });
+                    this._groupInitialSizes.set(group.id, {
+                        width: options.initialWidth,
+                        height: options.initialHeight,
+                    });
+                }
                 if (!options.skipSetActive) {
                     this.doSetGroupAndPanelActive(group);
                 }
@@ -2090,6 +2161,16 @@ export class DockviewComponent
                     ? options.initialHeight
                     : options.initialWidth;
             this.doAddGroup(group, relativeLocation, size);
+            if (options.initialWidth !== undefined || options.initialHeight !== undefined) {
+                this._pendingInitialSizes.set(group.id, {
+                    width: options.initialWidth,
+                    height: options.initialHeight,
+                });
+                this._groupInitialSizes.set(group.id, {
+                    width: options.initialWidth,
+                    height: options.initialHeight,
+                });
+            }
             if (!options.skipSetActive) {
                 this.doSetGroupAndPanelActive(group);
             }
@@ -2223,6 +2304,9 @@ export class DockviewComponent
             throw new Error('dockview: failed to find popout group');
         }
 
+        this._groupInitialSizes.delete(group.id);
+        this._autoSizeGroups.delete(group.id);
+
         const re = super.doRemoveGroup(group, options);
 
         if (!options?.skipActive) {
@@ -2232,6 +2316,88 @@ export class DockviewComponent
         }
 
         return re;
+    }
+
+    private _restoreGroupSizes(): void {
+        requestAnimationFrame(() => {
+            const root = this.gridview.root;
+            if (!root) {
+                return;
+            }
+            // Collect entries grouped by parent branchNode location
+            const byParent = new Map<string, { node: BranchNode; entries: Array<{ index: number; size: number }> }>();
+            for (const groupEntry of this._groups.values()) {
+                const group = groupEntry.value;
+                if (this._autoSizeGroups.has(group.id)) {
+                    continue;
+                }
+                if (group.api.location.type !== 'grid') {
+                    continue;
+                }
+                let sizes = this._groupInitialSizes.get(group.id);
+                if (!sizes) {
+                    for (const panel of group.panels) {
+                        const panelSizes = this._panelInitialSizes.get(panel.id);
+                        if (panelSizes) {
+                            sizes = panelSizes;
+                            break;
+                        }
+                    }
+                }
+                if (!sizes) {
+                    continue;
+                }
+                let location: number[];
+                try {
+                    location = getGridLocation(group.element);
+                } catch (e) {
+                    continue;
+                }
+                if (location.length === 0) {
+                    continue;
+                }
+                const childIndex = location[location.length - 1];
+                const parentLocation = location.slice(0, -1);
+                const parentKey = parentLocation.join(',');
+                if (!byParent.has(parentKey)) {
+                    let parentNode: BranchNode;
+                    try {
+                        if (parentLocation.length === 0) {
+                            parentNode = root;
+                        } else {
+                            [, parentNode] = this.gridview.getNode(parentLocation) as [any, BranchNode];
+                        }
+                    } catch (e) {
+                        continue;
+                    }
+                    byParent.set(parentKey, { node: parentNode, entries: [] });
+                }
+                const parentData = byParent.get(parentKey)!;
+                const isHorizontal = parentData.node.orientation === Orientation.HORIZONTAL;
+                const size = isHorizontal ? sizes.width : sizes.height;
+                const parentSize = isHorizontal ? parentData.node.width : parentData.node.height;
+                if (size !== undefined) {
+                    parentData.entries.push({ index: childIndex, size: Math.min(size, Math.floor(parentSize / 2)) });
+                }
+            }
+            for (const [, { node, entries }] of byParent) {
+                if (entries.length > 0) {
+                    node.resizeChildren(entries);
+                }
+            }
+        });
+    }
+
+    setGroupSizeMode(groupId: string, mode: 'fixed' | 'auto'): void {
+        if (mode === 'auto') {
+            this._autoSizeGroups.add(groupId);
+        } else {
+            this._autoSizeGroups.delete(groupId);
+        }
+    }
+
+    getGroupSizeMode(groupId: string): 'fixed' | 'auto' {
+        return this._autoSizeGroups.has(groupId) ? 'auto' : 'fixed';
     }
 
     private _moving = false;
