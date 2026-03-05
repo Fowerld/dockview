@@ -1346,7 +1346,7 @@ export class DockviewComponent
     ): void {
         super.layout(width, height, forceResize);
 
-        if (this._pendingInitialSizes.size > 0 && width > 0) {
+        if (this._pendingInitialSizes && this._pendingInitialSizes.size > 0 && width > 0) {
             for (const [groupId, sizes] of this._pendingInitialSizes) {
                 const groupEntry = this._groups.get(groupId);
                 if (groupEntry) {
@@ -1964,6 +1964,14 @@ export class DockviewComponent
                         ? initial?.height
                         : initial?.width
                 );
+
+                if (initial?.width !== undefined || initial?.height !== undefined) {
+                    this._groupInitialSizes.set(group.id, {
+                        width: initial.width,
+                        height: initial.height,
+                    });
+                }
+
                 panel = this.createPanel(options, group);
                 group.model.openPanel(panel, {
                     skipSetActive: options.inactive,
