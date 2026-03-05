@@ -931,6 +931,14 @@ export class DockviewApi implements CommonApi<SerializedDockview> {
         this.component.updateOptions(options);
     }
 
+    setGroupSizeMode(groupId: string, mode: 'fixed' | 'auto'): void {
+        this.component.setGroupSizeMode(groupId, mode);
+    }
+
+    getGroupSizeMode(groupId: string): 'fixed' | 'auto' {
+        return this.component.getGroupSizeMode(groupId);
+    }
+
     /**
      * Release resources and teardown component. Do not call when using framework versions of dockview.
      */

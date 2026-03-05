@@ -350,6 +350,26 @@ export class Splitview {
         this.relayout(lowPriorityIndexes, highPriorityIndexes);
     }
 
+    resizeViews(entries: Array<{ index: number; size: number }>): void {
+        const specifiedIndexes: number[] = [];
+        for (const { index, size } of entries) {
+            if (index < 0 || index >= this.viewItems.length) {
+                continue;
+            }
+            const item = this.viewItems[index];
+            const clamped = clamp(
+                Math.round(size),
+                item.minimumSize,
+                Math.min(item.maximumSize, this._size)
+            );
+            item.size = clamped;
+            specifiedIndexes.push(index);
+        }
+        if (specifiedIndexes.length > 0) {
+            this.relayout(specifiedIndexes, []);
+        }
+    }
+
     public getViews<T extends IView>(): T[] {
         return this.viewItems.map((x) => x.view as T);
     }

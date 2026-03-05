@@ -292,6 +292,10 @@ export class BranchNode extends CompositeDisposable implements IView {
         this.splitview.resizeView(index, size);
     }
 
+    resizeChildren(entries: Array<{ index: number; size: number }>): void {
+        this.splitview.resizeViews(entries);
+    }
+
     public layout(size: number, orthogonalSize: number) {
         this._size = orthogonalSize;
         this._orthogonalSize = size;
